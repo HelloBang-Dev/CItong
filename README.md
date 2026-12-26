@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Assets/logo.png">
-    <img src="Assets/Applogo/black.png" width="144" alt="CI 通 Logo">
+    <img src="Assets/logo.png" width="144" alt="CI 通 Logo">
   </picture>
 </p>
 
