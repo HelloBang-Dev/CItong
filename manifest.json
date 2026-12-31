@@ -1,0 +1,9 @@
+{
+  "id": "ink.kina.stp.citong",
+  "name": "CiTong",
+  "version": "2.0.0",
+  "author": "HelloBang-Dev",
+  "description": "ClassIsland 插件兼容层：.cipx 管理与识别（Avalonia 原生内核在阶段 4 接入）",
+  "entry": "CiTong.dll",
+  "apiVersion": "2.0"
+}
