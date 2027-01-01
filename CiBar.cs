@@ -24,10 +24,13 @@ public sealed class CiBar : Window
     {
         Background = Brushes.Transparent;
         TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
+        WindowDecorations = WindowDecorations.None;
         Topmost = true;
         ShowInTaskbar = false;
         CanResize = false;
         SizeToContent = SizeToContent.WidthAndHeight;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Title = "CI";
 
         _row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         Content = new Border
@@ -138,3 +141,4 @@ public sealed class CiBar : Window
         catch { }
     }
 }
+
