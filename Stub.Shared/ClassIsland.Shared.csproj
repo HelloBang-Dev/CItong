@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ClassIsland.Shared 的空桩：有些插件（ClassReset 等）引用了这个程序集，
+       即便没用到类型，绑定器也要能找到同名同版本的目标，所以给个只带名字的壳。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>ClassIsland.Shared</AssemblyName>
+    <RootNamespace>ClassIsland.Shared</RootNamespace>
+    <AssemblyVersion>2.1.2.0</AssemblyVersion>
+    <FileVersion>2.1.2.0</FileVersion>
+    <Version>2.1.2</Version>
+  </PropertyGroup>
+
+</Project>
