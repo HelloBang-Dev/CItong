@@ -24,7 +24,7 @@ public sealed class CiBar : Window
     {
         Background = Brushes.Transparent;
         TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
-        WindowDecorations = WindowDecorations.None;
+        SystemDecorations = SystemDecorations.None;
         Topmost = true;
         ShowInTaskbar = false;
         CanResize = false;
@@ -141,4 +141,5 @@ public sealed class CiBar : Window
         catch { }
     }
 }
+
 

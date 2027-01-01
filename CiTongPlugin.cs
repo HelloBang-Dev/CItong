@@ -25,7 +25,7 @@ namespace CiTong;
 public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPlugin
 {
     private IStpHost? _host;
-    private readonly List<Pack> _packages = new();
+    private readonly List<CiPack> _packages = new();
     private readonly List<(string Pack, string Name, Control View)> _components = new();
     private readonly List<CiPage> _pages = new();
     private readonly List<object> _providers = new();
@@ -59,9 +59,33 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
     private Assembly? Probe(string? name)
     {
         if (string.IsNullOrEmpty(name)) return null;
-        if (name.StartsWith("ClassIsland")) return typeof(CiTongPlugin).Assembly;
         var hit = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == name);
         if (hit is not null) return hit;
+
+        var self0 = Path.GetDirectoryName(typeof(CiTongPlugin).Assembly.Location);
+        if (!string.IsNullOrEmpty(self0))
+        {
+            var own = Path.Combine(self0, name + ".dll");
+            if (File.Exists(own))
+            {
+                try { return Assembly.LoadFrom(own); }
+                catch (BadImageFormatException) { }
+                catch { }
+            }
+        }
+
+        // 插件包缺的第三方库统一放 .deps（ReactiveUI / Splat / DynamicData … 都是 CI 生态标配）
+        var deps = Path.Combine(CiPluginDir, ".deps");
+        if (Directory.Exists(deps))
+        {
+            var f = Path.Combine(deps, name + ".dll");
+            if (File.Exists(f))
+            {
+                try { return Assembly.LoadFrom(f); }
+                catch (BadImageFormatException) { }
+                catch { }
+            }
+        }
 
         var cache = Path.Combine(CiPluginDir, ".cache");
         if (Directory.Exists(cache))
@@ -118,65 +142,6 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
 
     // ---------------- 清单 ----------------
 
-    private sealed record Pack(string File, string Id, string Name, string Version, string Target, string Gen);
-
-    private static Pack ReadPack(string path)
-    {
-        var file = Path.GetFileName(path);
-        try
-        {
-            using var zip = ZipFile.OpenRead(path);
-            var entry = zip.Entries.FirstOrDefault(e =>
-                e.FullName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
-                e.FullName.Equals("manifest.yml", StringComparison.OrdinalIgnoreCase) ||
-                e.FullName.EndsWith("/manifest.json", StringComparison.OrdinalIgnoreCase) ||
-                e.FullName.EndsWith("/manifest.yml", StringComparison.OrdinalIgnoreCase));
-            if (entry is null) return new Pack(file, Path.GetFileNameWithoutExtension(file), Path.GetFileNameWithoutExtension(file), "-", "-", "");
-
-            using var s = entry.Open();
-            using var reader = new StreamReader(s);
-            var text = reader.ReadToEnd();
-            if (entry.FullName.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
-            {
-                string? Y(string key) => text.Split('\n')
-                    .Select(l => l.Trim())
-                    .FirstOrDefault(l => l.StartsWith(key + ":", StringComparison.OrdinalIgnoreCase))?
-                    .Substring(key.Length + 1).Trim().Trim('"', '\'');
-                var id = Y("id") ?? Path.GetFileNameWithoutExtension(file);
-                var name = Y("name") ?? id;
-                var ver = Y("version") ?? "-";
-                var api = Y("apiVersion") ?? "-";
-                return new Pack(file, id, name, ver, api, Classify(api));
-            }
-
-            using var doc = JsonDocument.Parse(text);
-            var root = doc.RootElement;
-            var jid = Str(root, "id") ?? Path.GetFileNameWithoutExtension(file);
-            var jname = Str(root, "name") ?? jid;
-            var jver = Str(root, "version") ?? "-";
-            var japi = Str(root, "apiVersion") ?? Str(root, "targetVersion") ?? Str(root, "ciVersion") ?? Str(root, "sdkVersion") ?? "-";
-            return new Pack(file, jid, jname, jver, japi, Classify(japi));
-        }
-        catch
-        {
-            return new Pack(file, Path.GetFileNameWithoutExtension(file), Path.GetFileNameWithoutExtension(file), "-", "-", "");
-        }
-    }
-
-    private static string? Str(JsonElement root, string key)
-        => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var v)
-            ? (v.ValueKind == JsonValueKind.String ? v.GetString() : v.ToString())
-            : null;
-
-    private static string Classify(string target)
-    {
-        var t = target.TrimStart('v', 'V');
-        if (t.StartsWith("1.")) return "1.x";
-        if (t.StartsWith("2.0") || t.StartsWith("2.1")) return "2.x";
-        if (t.StartsWith("2.")) return "2.2+";
-        return "2.x";
-    }
-
     // ---------------- 载入 ----------------
 
     private sealed record CiPage(string Id, string Name, string Glyph, Func<Control> Factory);
@@ -196,16 +161,30 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
             ? Directory.GetFiles(CiPluginDir, "*.cipx").OrderBy(x => x).ToList()
             : new List<string>();
 
-        // 1) 先让每个插件把自己的服务注册进容器
+        // 1) 先让每个插件把自己的服务注册进容器；单个包炸了不许连累别的包
         foreach (var file in files)
         {
-            var pack = ReadPack(file);
+            var pack = CiPackReader.Read(file, out var readError);
+            if (pack is null)
+            {
+                var bad = new CiPack
+                {
+                    File = Path.GetFileName(file),
+                    Name = Path.GetFileNameWithoutExtension(file),
+                    Id = Path.GetFileNameWithoutExtension(file),
+                    Status = readError ?? "读取失败"
+                };
+                _packages.Add(bad);
+                Log($"{bad.File}：{bad.Status}");
+                continue;
+            }
+
             try
             {
                 var ctx = Extract(file, pack);
-                _packages.Add(pack);
                 foreach (var t in EntranceTypes(ctx))
                 {
+                    pack.Entrances.Add(t.Name);
                     try
                     {
                         if (Activator.CreateInstance(t) is not PluginBase p)
@@ -231,13 +210,17 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
                     }
                     catch (Exception ex)
                     {
-                        Log($"{pack.Name}：入口初始化失败 {ex.GetType().Name} {ex.Message}");
+                        pack.Status = $"入口 {t.Name} 初始化失败：{ex.GetType().Name} {ex.Message}";
+                        Log($"{pack.Name}：{pack.Status}");
                     }
                 }
+                _packages.Add(pack);
             }
             catch (Exception ex)
             {
-                Log($"载入失败 {pack.Name}：{ex.GetType().Name} {ex.Message}");
+                pack.Status = $"解包/载入失败：{ex.GetType().Name} {ex.Message}";
+                _packages.Add(pack);
+                Log($"载入失败 {pack.Name}：{pack.Status}");
             }
         }
 
@@ -257,17 +240,46 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
             Log($"组件/设置页实例化失败：{ex.GetType().Name} {ex.Message}");
         }
 
-        Log($"载入完成：包 {_packages.Count} 个 · 组件 {_components.Count} 个 · 设置页 {_pages.Count} 个 · 提醒提供方 {_providers.Count} 个");
+        // 3) 被停用的包也读出来列在页面上（只读清单、不载入），这样"启用"才有的可点
+        if (Directory.Exists(DisabledDir))
+        {
+            foreach (var file in Directory.GetFiles(DisabledDir, "*.cipx").OrderBy(x => x))
+            {
+                var parked = CiPackReader.Read(file, out var err) ?? new CiPack
+                {
+                    File = Path.GetFileName(file),
+                    Id = Path.GetFileNameWithoutExtension(file),
+                    Name = Path.GetFileNameWithoutExtension(file),
+                    Status = err ?? "读取失败"
+                };
+                parked.Enabled = false;
+                _packages.Add(parked);
+            }
+        }
+
+        Log($"载入完成：包 {_packages.Count} 个（启用 {_packages.Count(p => p.Enabled)}）· 组件 {_components.Count} 个 · 设置页 {_pages.Count} 个 · 提醒提供方 {_providers.Count} 个");
     }
 
     private readonly List<AssemblyLoadContext> _contexts = new();
 
     /// <summary>解包并载入程序集；组件与设置页的插件包共用同一个上下文，类型身份不分叉。</summary>
-    private List<Type> Extract(string file, Pack pack)
+    private List<Type> Extract(string file, CiPack pack)
     {
         var dir = Path.Combine(CiPluginDir, ".cache", Path.GetFileNameWithoutExtension(file));
-        if (Directory.Exists(dir)) Directory.Delete(dir, true);
-        ZipFile.ExtractToDirectory(file, dir);
+        // 已经解过一次就不用再解：进程里同路径 dll 正被占用，重解只会撞 IOException
+        var cached = Directory.Exists(dir) && Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories).Length > 0;
+        if (!cached)
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            try
+            {
+                ZipFile.ExtractToDirectory(file, dir, overwriteFiles: true);
+            }
+            catch (Exception ex) when (Directory.Exists(dir))
+            {
+                Log($"  {pack.Id} 覆盖解包不完全：{ex.GetType().Name} {ex.Message}（沿用已有缓存）");
+            }
+        }
 
         var ctx = AssemblyLoadContext.GetLoadContext(typeof(CiTongPlugin).Assembly) ?? AssemblyLoadContext.Default;
         _contexts.Add(ctx);
@@ -275,6 +287,11 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
         var types = new List<Type>();
         foreach (var dll in Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories))
         {
+            // 原生 dll（如 IslandCaller.NativeGlass.dll）不是托管程序集，硬载入只会 BadImageFormat，先甄别
+            try { _ = AssemblyName.GetAssemblyName(dll); }
+            catch (BadImageFormatException) { Log($"  {Path.GetFileName(dll)} 跳过：原生 dll"); continue; }
+            catch (FileLoadException) { Log($"  {Path.GetFileName(dll)} 跳过：非托管/无法解析"); continue; }
+
             try
             {
                 var asm = ctx.LoadFromAssemblyPath(dll);
@@ -293,10 +310,9 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
 
     private IEnumerable<Type> EntranceTypes(List<Type> types) => types.Where(t =>
         !t.IsAbstract && !t.IsInterface &&
-        (t.GetCustomAttribute<PluginEntranceAttribute>() is not null || typeof(PluginBase).IsAssignableFrom(t)));
+        (t.GetCustomAttribute<PluginEntrance>() is not null || typeof(PluginBase).IsAssignableFrom(t)));
 
-    private void AddComponent(CiComponentEntry entry)
-    {
+    private void AddComponent(CiComponentEntry entry)    {
         try
         {
             var obj = _services!.GetService(entry.Component) ?? ActivatorUtilities.CreateInstance(_services!, entry.Component);
@@ -318,7 +334,7 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
     {
         try
         {
-            var attr = entry.Page.GetCustomAttribute<SettingsPageInfoAttribute>();
+            var attr = entry.Page.GetCustomAttribute<SettingsPageInfo>();
             var id = attr?.Id ?? entry.Page.Name;
             var name = attr?.Name ?? entry.Page.Name;
             var glyph = FirstGlyph(attr?.UnSelectedIconExpression, attr?.SelectedIconExpression);
@@ -454,7 +470,7 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
         {
             var list = _providers.Select(p =>
             {
-                var info = p.GetType().GetCustomAttribute<NotificationProviderInfoAttribute>();
+                var info = p.GetType().GetCustomAttribute<NotificationProviderInfo>();
                 return new
                 {
                     id = info is null ? p.GetType().Name : info.Guid.ToString(),
@@ -469,7 +485,7 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
 
             var packs = JsonSerializer.Serialize(_packages.Select(p => new
             {
-                p.Id, p.Name, p.Version, p.Target, p.Gen, p.File
+                p.Id, p.Name, p.Version, p.ApiRaw, p.Gen, p.File, p.Status
             }), new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(Path.Combine(BridgeDir, "ci-packages.json"), packs);
         }
@@ -543,33 +559,82 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
 
     private Control BuildPage()
     {
-        var panel = new StackPanel { Spacing = 8 };
+        var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(new TextBlock { Text = "CI 插件", FontSize = 20, FontWeight = FontWeight.SemiBold });
         panel.Children.Add(new TextBlock
         {
-            Text = "把 .cipx 丢进下面的目录，重启主程序即载入。",
+            Text = "导入 ClassIsland 插件包（.cipx），当场载入，不用装 ClassIsland、不用重启主程序。兼容 1.0、2.0–2.1、2.2 三代清单。",
             FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(Color.Parse("#808080"))
         });
 
-        foreach (var p in _packages)
+        var listHost = new StackPanel { Spacing = 8 };
+        void Fill()
         {
-            panel.Children.Add(new Border
+            listHost.Children.Clear();
+            foreach (var p in _packages) listHost.Children.Add(CiCard(p, Fill));
+            if (_packages.Count == 0)
             {
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.Parse("#22808080")),
-                Padding = new Thickness(12, 8),
-                Child = new TextBlock
+                listHost.Children.Add(new Border
                 {
-                    Text = $"{p.Name}  v{p.Version}   {p.Gen}   (api {p.Target})",
-                    FontSize = 13
-                }
-            });
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = new SolidColorBrush(Color.Parse("#22808080")),
+                    Padding = new Thickness(16, 18),
+                    Child = new TextBlock
+                    {
+                        Text = "还没有 CI 插件包。点下面「导入插件包」选一个 .cipx 就行。",
+                        FontSize = 13,
+                        Foreground = new SolidColorBrush(Color.Parse("#909090"))
+                    }
+                });
+            }
         }
 
-        if (_packages.Count == 0)
-            panel.Children.Add(Err("还没有 .cipx 插件包"));
+        Fill();
+        panel.Children.Add(listHost);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+
+        var import = new Button { Content = "导入插件包（.cipx）", HorizontalAlignment = HorizontalAlignment.Left };
+        import.Click += (_, _) => _host?.PickFile("cipx", "选择 ClassIsland 插件包（.cipx）", path =>
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            var pack = CiPackReader.Read(path, out var readError);
+            if (pack is null)
+            {
+                _host?.Toast("这不是可用的 .cipx：" + (readError ?? "读取失败"));
+                return;
+            }
+            try
+            {
+                var dup = _packages.FirstOrDefault(x =>
+                    string.Equals(x.File, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase));
+                _host!.InstallCiPackage(path);
+                ReloadCi();
+                Fill();
+                var state = _packages.FirstOrDefault(x => x.Id == pack.Id)?.Status;
+                _host.Toast(string.IsNullOrEmpty(state)
+                    ? $"{(dup is null ? "已导入" : "已覆盖")}：{pack.Name} v{pack.Version}（{pack.Gen}）"
+                    : $"已导入 {pack.Name}，但载入失败：{state}");
+            }
+            catch (Exception ex)
+            {
+                _host?.Toast("导入失败：" + ex.Message);
+            }
+        });
+        row.Children.Add(import);
+
+        var reload = new Button { Content = "重新载入", HorizontalAlignment = HorizontalAlignment.Left };
+        reload.Click += (_, _) =>
+        {
+            ReloadCi();
+            Fill();
+            var ok = _packages.Count(p => string.IsNullOrEmpty(p.Status));
+            _host?.Toast($"已重新载入：{ok}/{_packages.Count} 个包正常");
+        };
+        row.Children.Add(reload);
 
         var open = new Button { Content = "打开 .cipx 目录", HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += (_, _) =>
@@ -580,9 +645,198 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
             }
             catch { }
         };
-        panel.Children.Add(open);
+        row.Children.Add(open);
+
+        panel.Children.Add(row);
 
         return new Border { Padding = new Thickness(4), Child = panel };
+    }
+
+    /// <summary>一个包一张卡：图标、名称版本、代际徽章、状态，右边是停用/卸载。</summary>
+    private Control CiCard(CiPack p, Action refresh)
+    {
+        var failed = !string.IsNullOrEmpty(p.Status);
+        var ok = !failed;
+
+        Control icon;
+        if (p.Icon is { Length: > 0 })
+        {
+            try
+            {
+                using var ms = new MemoryStream(p.Icon);
+                icon = new Border
+                {
+                    Width = 40, Height = 40,
+                    CornerRadius = new CornerRadius(10),
+                    ClipToBounds = true,
+                    Child = new Avalonia.Controls.Image
+                    {
+                        Source = new Avalonia.Media.Imaging.Bitmap(ms),
+                        Stretch = Stretch.UniformToFill
+                    }
+                };
+            }
+            catch { icon = null!; }
+        }
+        else icon = null!;
+
+        icon ??= new Border
+        {
+            Width = 40, Height = 40,
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.Parse("#2EC4A6")),
+            Child = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(p.Name) ? "?" : p.Name[..1],
+                FontSize = 17,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(new TextBlock { Text = p.Name, FontSize = 14, FontWeight = FontWeight.SemiBold });
+        title.Children.Add(Badge($"v{p.Version}", "#22808080", "#808080"));
+        title.Children.Add(Badge(p.Gen,
+            failed ? "#22E53935" : p.Enabled ? "#2E2EC4A6" : "#22808080",
+            failed ? "#E53935" : p.Enabled ? "#1B8A75" : "#808080"));
+        title.Children.Add(Badge(failed ? "载入失败" : p.Enabled ? "运行中" : "已停用",
+            failed ? "#22E53935" : p.Enabled ? "#2E2EC4A6" : "#22808080",
+            failed ? "#E53935" : p.Enabled ? "#1B8A75" : "#808080"));
+
+        var sub = new TextBlock
+        {
+            Text = string.IsNullOrEmpty(p.Author) ? p.Id : $"{p.Author} · {p.Id}",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.Parse("#909090"))
+        };
+
+        var note = new TextBlock
+        {
+            Text = failed ? p.Status
+                 : p.Enabled ? p.GenNote
+                 : "已停用：包还在 disabled 目录里，点「启用」恢复",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Color.Parse(failed ? "#E53935" : "#707070"))
+        };
+
+        var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        texts.Children.Add(title);
+        texts.Children.Add(sub);
+        if (!string.IsNullOrEmpty(note.Text)) texts.Children.Add(note);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var toggle = new Button { Content = p.Enabled ? "停用" : "启用", FontSize = 12 };
+        toggle.Click += (_, _) => TogglePack(p, refresh);
+        actions.Children.Add(toggle);
+
+        var remove = new Button { Content = "卸载", FontSize = 12 };
+        remove.Click += (_, _) => RemovePack(p, refresh);
+        actions.Children.Add(remove);
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 12
+        };
+        Grid.SetColumn(icon, 0);
+        Grid.SetColumn(texts, 1);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(icon);
+        grid.Children.Add(texts);
+        grid.Children.Add(actions);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.Parse(ok ? "#22808080" : "#44E53935")),
+            Padding = new Thickness(12, 10),
+            Child = grid
+        };
+    }
+
+    private static Control Badge(string text, string bg, string fg) => new Border
+    {
+        CornerRadius = new CornerRadius(4),
+        Background = new SolidColorBrush(Color.Parse(bg)),
+        Padding = new Thickness(6, 1),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, FontSize = 10, Foreground = new SolidColorBrush(Color.Parse(fg)) }
+    };
+
+    private string DisabledDir => Path.Combine(CiPluginDir, "disabled");
+
+    /// <summary>停用＝把包挪进 disabled 子目录，文件还在，随时能启用回来。</summary>
+    private void TogglePack(CiPack p, Action refresh)
+    {
+        try
+        {
+            var file = Path.Combine(CiPluginDir, p.File);
+            var parked = Path.Combine(DisabledDir, p.File);
+            if (p.Enabled)
+            {
+                Directory.CreateDirectory(DisabledDir);
+                if (File.Exists(file)) File.Move(file, parked, true);
+            }
+            else
+            {
+                if (File.Exists(parked)) File.Move(parked, file, true);
+            }
+            ReloadCi();
+            refresh();
+            _host?.Toast($"{p.Name} 已{(p.Enabled ? "停用" : "启用")}");
+        }
+        catch (Exception ex)
+        {
+            _host?.Toast($"操作失败：{ex.Message}");
+        }
+    }
+
+    private void RemovePack(CiPack p, Action refresh)
+    {
+        try
+        {
+            foreach (var f in new[] { Path.Combine(CiPluginDir, p.File), Path.Combine(DisabledDir, p.File) })
+                if (File.Exists(f)) File.Delete(f);
+            var cache = Path.Combine(CiPluginDir, ".cache", Path.GetFileNameWithoutExtension(p.File));
+            if (Directory.Exists(cache)) Directory.Delete(cache, true);
+            ReloadCi();
+            refresh();
+            _host?.Toast($"{p.Name} 已卸载");
+        }
+        catch (Exception ex)
+        {
+            _host?.Toast($"卸载失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>把 CI 插件包全部清掉再载入一遍（导入新包、换版本之后用）。</summary>
+    private void ReloadCi()
+    {
+        _components.Clear();
+        _pages.Clear();
+        _providers.Clear();
+        _packages.Clear();
+        if (_services is IDisposable d)
+        {
+            try { d.Dispose(); } catch { }
+        }
+        _services = null;
+
+        try { LoadAll(); }
+        catch (Exception ex) { Log("重新载入失败：" + ex.Message); }
+
+        WriteProviders();
+
+        if (_components.Count > 0) ShowBar();
+        else
+        {
+            try { _bar?.Close(); } catch { }
+            _bar = null;
+        }
     }
 
     // ---------------- 宿主服务实现 ----------------
@@ -633,11 +887,14 @@ public sealed class CiTongPlugin : IStpPlugin, IStpSettingsPlugin, IStpOverlayPl
         public void RegisterNotificationProvider(object provider)
         {
             if (provider is null) return;
-            var name = provider.GetType().GetCustomAttribute<NotificationProviderInfoAttribute>()?.Name
+            var name = provider.GetType().GetCustomAttribute<NotificationProviderInfo>()?.Name
                        ?? provider.GetType().Name;
             _owner.Log($"提醒提供方注册：{name}");
             _owner.AttachProvider(provider, name);
         }
     }
 }
+
+
+
 

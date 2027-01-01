@@ -13,12 +13,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="bin/**;obj/**;_selftest/**" />
+    <Compile Remove="bin/**;obj/**;_selftest/**;Kernel.cs;Stub.Core/**;Stub.Shared/**" />
+    <None Include="Kernel.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.1.4" ExcludeAssets="runtime" />
-    <PackageReference Include="FluentAvaloniaUI" Version="3.1.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Avalonia" Version="11.3.22" ExcludeAssets="runtime" />
+    <PackageReference Include="FluentAvaloniaUI" Version="2.4.1" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.10" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.10" />
   </ItemGroup>
@@ -26,6 +27,13 @@
   <ItemGroup>
     <ProjectReference Include="..\SmartTeachPen\SmartTeachPen.Sdk\SmartTeachPen.Sdk.csproj">
       <Private>false</Private>
+    </ProjectReference>
+    <!-- 插件 dll 引的是真正的 ClassIsland.Core / ClassIsland.Shared，所以要带同名桩；这两个不随 CiTong 复制，由 Deploy 单独拷 -->
+    <ProjectReference Include="Stub.Core\ClassIsland.Core.csproj">
+      <Private>true</Private>
+    </ProjectReference>
+    <ProjectReference Include="Stub.Shared\ClassIsland.Shared.csproj">
+      <Private>true</Private>
     </ProjectReference>
   </ItemGroup>
 
@@ -41,6 +49,8 @@
     <Copy SourceFiles="$(TargetDir)$(AssemblyName).dll" DestinationFolder="$(StpPluginDir)" />
     <ItemGroup>
       <CiDep Include="$(TargetDir)Microsoft.Extensions.*.dll" />
+      <CiDep Include="$(TargetDir)ClassIsland.Core.dll" />
+      <CiDep Include="$(TargetDir)ClassIsland.Shared.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(CiDep)" DestinationFolder="$(StpPluginDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="manifest.json" DestinationFolder="$(StpPluginDir)" />
@@ -49,4 +59,7 @@
   </Target>
 
 </Project>
+
+
+
 

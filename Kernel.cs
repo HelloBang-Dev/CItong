@@ -66,7 +66,7 @@ namespace ClassIsland.Core.Abstractions
 namespace ClassIsland.Core.Attributes
 {
     [AttributeUsage(AttributeTargets.Class)]
-    public sealed class PluginEntranceAttribute : Attribute { }
+    public sealed class PluginEntrance : Attribute { }
 
     [AttributeUsage(AttributeTargets.Class)]
     public sealed class ComponentInfoAttribute : Attribute
@@ -88,7 +88,7 @@ namespace ClassIsland.Core.Attributes
 
         public Guid Guid { get; set; }
         public string Name { get; set; }
-        public FAIconSource? IconSource { get; set; }
+        public SymbolIconSource? IconSource { get; set; }
         public string IconExpression { get; set; } = "";
         public string BitmapIconUri { get; set; } = "";
         public bool UseBitmapIcon { get; set; }
@@ -99,16 +99,16 @@ namespace ClassIsland.Core.Attributes
     }
 
     [AttributeUsage(AttributeTargets.Class)]
-    public sealed class SettingsPageInfoAttribute : Attribute
+    public sealed class SettingsPageInfo : Attribute
     {
-        public SettingsPageInfoAttribute(string id, string name, Enums.SettingsWindow.SettingsPageCategory category)
+        public SettingsPageInfo(string id, string name, Enums.SettingsWindow.SettingsPageCategory category)
         {
             Id = id;
             Name = name;
             Category = category;
         }
 
-        public SettingsPageInfoAttribute(string id, string name, bool hideDefault, Enums.SettingsWindow.SettingsPageCategory category)
+        public SettingsPageInfo(string id, string name, bool hideDefault, Enums.SettingsWindow.SettingsPageCategory category)
         {
             Id = id;
             Name = name;
@@ -116,7 +116,7 @@ namespace ClassIsland.Core.Attributes
             Category = category;
         }
 
-        public SettingsPageInfoAttribute(string id, string name, string unSelectedIconExpression, string selectedIconExpression, Enums.SettingsWindow.SettingsPageCategory category)
+        public SettingsPageInfo(string id, string name, string unSelectedIconExpression, string selectedIconExpression, Enums.SettingsWindow.SettingsPageCategory category)
         {
             Id = id;
             Name = name;
@@ -125,7 +125,7 @@ namespace ClassIsland.Core.Attributes
             SelectedIconExpression = selectedIconExpression;
         }
 
-        public SettingsPageInfoAttribute(string id, string name, string unSelectedIconExpression, string selectedIconExpression, bool hideDefault, Enums.SettingsWindow.SettingsPageCategory category)
+        public SettingsPageInfo(string id, string name, string unSelectedIconExpression, string selectedIconExpression, bool hideDefault, Enums.SettingsWindow.SettingsPageCategory category)
             : this(id, name, unSelectedIconExpression, selectedIconExpression, category)
         {
             HideDefault = hideDefault;
@@ -133,8 +133,8 @@ namespace ClassIsland.Core.Attributes
 
         public string Name { get; set; }
         public string Id { get; set; }
-        public FAIconSource? UnSelectedIconSource { get; set; }
-        public FAIconSource? SelectedIconSource { get; set; }
+        public SymbolIconSource? UnSelectedIconSource { get; set; }
+        public SymbolIconSource? SelectedIconSource { get; set; }
         public string UnSelectedIconExpression { get; set; } = "";
         public string SelectedIconExpression { get; set; } = "";
         public bool UseBitmapIcon { get; set; }
@@ -146,16 +146,16 @@ namespace ClassIsland.Core.Attributes
     }
 
     [AttributeUsage(AttributeTargets.Class)]
-    public sealed class NotificationProviderInfoAttribute : Attribute
+    public sealed class NotificationProviderInfo : Attribute
     {
-        public NotificationProviderInfoAttribute(string guid, string name, string description)
+        public NotificationProviderInfo(string guid, string name, string description)
         {
             Guid = System.Guid.TryParse(guid, out var g) ? g : System.Guid.Empty;
             Name = name;
             Description = description;
         }
 
-        public NotificationProviderInfoAttribute(string guid, string name, string iconExpression, string description)
+        public NotificationProviderInfo(string guid, string name, string iconExpression, string description)
         {
             Guid = System.Guid.TryParse(guid, out var g) ? g : System.Guid.Empty;
             Name = name;
@@ -165,7 +165,7 @@ namespace ClassIsland.Core.Attributes
 
         public Guid Guid { get; set; }
         public string Name { get; set; }
-        public FAIconSource? IconSource { get; set; }
+        public SymbolIconSource? IconSource { get; set; }
         public string IconExpression { get; set; } = "";
         public string BitmapIconUri { get; set; } = "";
         public bool UseBitmapIcon { get; set; }
@@ -188,6 +188,29 @@ namespace ClassIsland.Core.Abstractions.Controls
     public abstract class SettingsPageBase : UserControl
     {
         public Uri NavigationUri { get; set; } = new("classisland://app/settings/");
+    }
+
+    /// <summary>自动化动作的设置控件基类（IslandCaller 这类插件会继承它）。</summary>
+    public abstract class ActionSettingsControlBase<T> : UserControl where T : class
+    {
+        public T? Settings { get; set; }
+    }
+}
+
+namespace ClassIsland.Core.Abstractions.Automation
+{
+    /// <summary>自动化动作基类：触发器/行动都从这儿派生。</summary>
+    public abstract class ActionBase
+    {
+        public Guid Id { get; set; }
+        public string? Name { get; set; }
+        public string? Description { get; set; }
+        public bool IsRevertable { get; set; }
+        public Action? Action { get; set; }
+
+        public virtual void Execute(object? parameter = null) => Action?.Invoke();
+
+        public virtual void Revert(object? parameter = null) { }
     }
 }
 
@@ -292,5 +315,7 @@ namespace ClassIsland.Core.Extensions.Registry
         }
     }
 }
+
+
 
 
